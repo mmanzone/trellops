@@ -34,14 +34,16 @@ const BillingPanel = ({ boardId, boardName, standalone = false }) => {
     const [busy, setBusy] = useState('');
     const [message, setMessage] = useState(null);
 
-    const load = useCallback(async () => {
-        const b = await fetchBilling();
+    const [loading, setLoading] = useState(true);
+    const load = useCallback(async (fresh = true) => {
+        const b = await fetchBilling(fresh);
         setBilling(b);
+        setLoading(false);
         return b;
     }, []);
 
     useEffect(() => {
-        load();
+        load(false);
         fetch('/api/pricing').then((r) => r.json()).then((d) => setPrices(Object.fromEntries((d.plans || []).map((p) => [p.code, p])))).catch(() => {});
     }, [load]);
 
@@ -51,6 +53,18 @@ const BillingPanel = ({ boardId, boardName, standalone = false }) => {
     const otherBoardSubs = subs.filter((s) => s.kind === 'board' && isLive(s) && s !== boardSub);
 
     useEffect(() => { if (proSub) setPackCount(proSub.pack_quantity || 0); }, [proSub?.id, proSub?.pack_quantity]);
+
+    if (loading) {
+        if (!standalone) return null;
+        return (
+            <section className="billing-panel billing-loading" aria-busy="true" aria-labelledby="billing-title">
+                <div className="billing-head">
+                    <h3 id="billing-title"><CreditCard size={18} aria-hidden="true" /> Plan and billing</h3>
+                </div>
+                <div className="billing-skeleton" /><div className="billing-skeleton short" />
+            </section>
+        );
+    }
 
     if (!billing || (!billing.checkoutOpen && !subs.length)) {
         if (!standalone) return null;

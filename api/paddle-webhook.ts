@@ -30,7 +30,8 @@ export default {
             ? 'no timestamp in the signature header'
             : Math.abs(Date.now() / 1000 - ts) > 300
               ? `timestamp is ${Math.round(Date.now() / 1000 - ts)} s old`
-              : `signature does not match (the secret ${secret.startsWith('pdl_ntfset_') ? 'has' : 'does not have'} the pdl_ntfset_ prefix of a notification secret)`;
+              : `signature does not match (the secret ${secret.startsWith('pdl_ntfset_') ? 'has' : 'does not have'} the pdl_ntfset_ prefix of a notification secret; ` +
+                `body ${Buffer.byteLength(raw)} bytes, Content-Length ${request.headers.get('content-length') ?? 'none'})`;
       console.error(`[paddle] rejected a notification: ${why}`);
       return json(401, { error: 'Invalid signature' });
     }

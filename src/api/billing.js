@@ -26,13 +26,22 @@ const call = async (method, body) => {
     return data;
 };
 
-/** GET /api/billing, or null when signed out or the server is unavailable. */
-export const fetchBilling = async () => {
-    try {
-        return await call('GET');
-    } catch {
-        return null;
-    }
+let cached = null; // { at, promise }
+
+/**
+ * GET /api/billing, or null when signed out or the server is unavailable.
+ * A result less than 30 seconds old is reused (Settings prefetches it), unless fresh is set.
+ */
+export const fetchBilling = (fresh = false) => {
+    if (!fresh && cached && Date.now() - cached.at < 30000) return cached.promise;
+    const promise = call('GET').catch(() => null);
+    cached = { at: Date.now(), promise };
+    return promise;
+};
+
+/** Starts loading billing (and Paddle.js once checkout is open) so the tab opens instantly. */
+export const prefetchBilling = () => {
+    fetchBilling().then((b) => { if (b?.checkoutOpen && b.clientToken) loadPaddle(b).catch(() => {}); });
 };
 
 const loadPaddle = (billing) => {
