@@ -193,3 +193,13 @@
 .settings-title-left .plan-pill-board { background: #e9f5f0; color: #1f6b56; border-color: #bfe0d3; }
 [data-theme="dark"] .settings-title-left .plan-pill-board { background: #15302a; color: #8fd6bf; border-color: #2a5a4c; }
 .billing-current { margin: 0 0 10px; font-size: 14px; }
+.billing-skeleton {
+    height: 14px;
+    border-radius: 6px;
+    background: var(--bg-tertiary);
+    margin: 10px 0;
+    animation: billing-pulse 1.2s ease-in-out infinite;
+}
+.billing-skeleton.short { width: 55%; }
+@keyframes billing-pulse { 50% { opacity: 0.5; } }
+@media (prefers-reduced-motion: reduce) { .billing-skeleton { animation: none; } }

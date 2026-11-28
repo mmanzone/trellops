@@ -14,6 +14,7 @@ import { encodeBase64Utf8 } from '../utils/helpers';
 import CharityRequestModal from './common/CharityRequestModal';
 import { ProLock, ProTag, PlanPill } from './common/PlanGate';
 import BillingPanel from './common/BillingPanel';
+import { prefetchBilling } from '../api/billing';
 import { useEntitlements } from '../context/EntitlementsContext';
 import BoardSelect from './common/BoardSelect';
 import { createShareLink, registerBoardWithLimit, saveServerConfig, loadServerConfig } from '../api/entitlements';
@@ -168,6 +169,8 @@ const SettingsScreen = ({ user, initialTab = 'dashboard', onClose, onSave, onLog
     // defaults over the real configuration.
     const [initialLoadDone, setInitialLoadDone] = useState(false);
     const [activeTab, setActiveTab] = useState(initialTab === 'tasks' ? 'dashboard' : initialTab);
+    // Load plan and billing in the background so its tab opens without a wait.
+    useEffect(() => { prefetchBilling(); }, []);
     const [expandedSection, setExpandedSection] = useState(viewMode === 'tasks' ? 'tasks' : 'board');
 
     // Force expanded section based on viewMode
