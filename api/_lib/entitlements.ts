@@ -9,6 +9,7 @@
  * says which plan they are really on, so the admin page and tests can see it.
  */
 import { getDb, ensureSchema } from './db.js';
+import { TRELLO_TIMEOUT_MS } from './trello.js';
 
 type Sql = NonNullable<ReturnType<typeof getDb>>;
 
@@ -294,7 +295,7 @@ export async function checkBoardMembership(
   const key = process.env.TRELLO_API_KEY || DEFAULT_TRELLO_API_KEY;
   const url = `https://api.trello.com/1/boards/${boardId}?fields=prefs&members=all&member_fields=id&key=${encodeURIComponent(key)}&token=${encodeURIComponent(token)}`;
   try {
-    const res = await fetchImpl(url, { headers: { Accept: 'application/json' } });
+    const res = await fetchImpl(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(TRELLO_TIMEOUT_MS) });
     if (!res.ok) return false;
     const data: any = await res.json();
     if (data?.prefs?.permissionLevel === 'public') return false;

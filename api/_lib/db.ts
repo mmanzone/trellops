@@ -4,7 +4,7 @@
  * function here is a no-op, so sign-in keeps working without a database.
  */
 import { neon, type NeonQueryFunction } from '@neondatabase/serverless';
-import { SCHEMA_SQL } from './schema.js';
+import { SCHEMA_SQL, SCHEMA_VERSION } from './schema.js';
 import type { TrelloMember } from './trello.js';
 
 type Sql = NeonQueryFunction<false, false>;
@@ -25,10 +25,29 @@ export function databaseUrl(env: Record<string, string | undefined> = process.en
   return null;
 }
 
+/** A query that takes longer than this is abandoned, so a route answers before Vercel's time limit. */
+export const QUERY_TIMEOUT_MS = 8_000;
+/** Applying the whole schema (rare: once per schema change) gets longer. */
+export const SCHEMA_TIMEOUT_MS = 20_000;
+
+const withTimeout = (opts: any, ms: number) => ({
+  ...opts,
+  fetchOptions: { ...opts?.fetchOptions, signal: opts?.fetchOptions?.signal ?? AbortSignal.timeout(ms) },
+});
+
+/** The Neon client, with a timeout on every `sql.query(...)` call. */
+function withQueryTimeout(raw: Sql): Sql {
+  const wrapped: any = (...args: any[]) => (raw as any)(...args);
+  Object.assign(wrapped, raw);
+  wrapped.query = (text: string, params?: unknown[], opts?: any) => raw.query(text, params as any, withTimeout(opts, QUERY_TIMEOUT_MS));
+  wrapped.transaction = (queries: any, opts?: any) => raw.transaction(queries, withTimeout(opts, SCHEMA_TIMEOUT_MS));
+  return wrapped as Sql;
+}
+
 export function getDb(): Sql | null {
   if (client !== undefined) return client;
   const url = databaseUrl();
-  client = url ? neon(url) : null;
+  client = url ? withQueryTimeout(neon(url)) : null;
   return client;
 }
 
@@ -47,19 +66,45 @@ export const splitStatements = (sqlText: string): string[] =>
     .map((s) => s.trim())
     .filter(Boolean);
 
-/** Applies db/schema.sql once per function instance (all statements are idempotent). */
+export const SCHEMA_VERSION_KEY = 'schema_version';
+
+/**
+ * Makes sure the database has db/schema.sql, once per function instance.
+ *
+ * This runs on every cold start, so it must be cheap: one query reads the
+ * schema version stored in app_settings, and only when it differs (the first
+ * request after a schema change, or a new database) is the schema applied.
+ * The statements then go in one round trip (a transaction) rather than one
+ * request each. `npm run db:migrate` applies it by hand and stores the version.
+ */
 export function ensureSchema(sql: Sql): Promise<void> {
   if (!schemaReady) {
     schemaReady = (async () => {
-      for (const statement of splitStatements(SCHEMA_SQL)) {
-        await sql.query(statement);
-      }
+      // Fails on a new database, where app_settings does not exist yet.
+      const rows = (await sql.query(`SELECT value FROM app_settings WHERE key = $1`, [SCHEMA_VERSION_KEY]).catch(() => null)) as any[] | null;
+      if (rows?.[0]?.value === SCHEMA_VERSION) return;
+      await applySchema(sql);
     })().catch((e) => {
       schemaReady = null; // retry on the next request
       throw e;
     });
   }
   return schemaReady;
+}
+
+/** Applies every statement of db/schema.sql (all idempotent) and records the version. */
+export async function applySchema(sql: Sql): Promise<void> {
+  const statements = splitStatements(SCHEMA_SQL);
+  if (typeof (sql as any).transaction === 'function') {
+    await sql.transaction((txn) => statements.map((s) => txn.query(s)));
+  } else {
+    for (const statement of statements) await sql.query(statement);
+  }
+  await sql.query(
+    `INSERT INTO app_settings (key, value) VALUES ($1, to_jsonb($2::text))
+     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+    [SCHEMA_VERSION_KEY, SCHEMA_VERSION],
+  );
 }
 
 export interface LoginResult {

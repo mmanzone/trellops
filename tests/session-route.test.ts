@@ -1,8 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import handler from '../api/session';
 import summarize from '../api/summarize';
-import { __setDbForTests, splitStatements, databaseUrl } from '../api/_lib/db';
-import { SCHEMA_SQL } from '../api/_lib/schema';
+import { __setDbForTests, splitStatements, databaseUrl, ensureSchema } from '../api/_lib/db';
+import { SCHEMA_SQL, SCHEMA_VERSION } from '../api/_lib/schema';
+import { createHash } from 'node:crypto';
+import { pgliteDb } from './pg';
 import { SESSION_COOKIE } from '../api/_lib/session';
 import { readFileSync } from 'node:fs';
 
@@ -84,12 +86,14 @@ describe('POST /api/session', () => {
 
     const first = await post({ token: TOKEN });
     expect((await first.json()).tracked).toBe(true);
+    // A new database: the version check, every schema statement, then the version is stored.
     const schemaCount = splitStatements(SCHEMA_SQL).length;
-    const userUpsert = queries[schemaCount];
-    expect(userUpsert.text).toContain('INSERT INTO users');
+    const at = queries.findIndex((q) => q.text.startsWith('INSERT INTO users'));
+    expect(at).toBe(schemaCount + 2);
+    const userUpsert = queries[at];
     expect(userUpsert.params).toEqual(['member1', 'pat', 'Pat Test', 'pat@example.com', true, true]);
-    expect(queries[schemaCount + 1].text).toContain('INSERT INTO events');
-    expect(queries[schemaCount + 1].params?.[0]).toBe('signup');
+    expect(queries[at + 1].text).toContain('INSERT INTO events');
+    expect(queries[at + 1].params?.[0]).toBe('signup');
 
     // Reload with the cookie from the first call: no new login event.
     const cookie = first.headers.get('set-cookie')!.split(';')[0];
@@ -135,6 +139,41 @@ describe('other methods', () => {
 describe('schema', () => {
   it('api/_lib/schema.ts matches db/schema.sql (run npm run build:schema)', () => {
     expect(SCHEMA_SQL).toBe(readFileSync(new URL('../db/schema.sql', import.meta.url), 'utf8'));
+    const version = createHash('sha256').update(SCHEMA_SQL).digest('hex').slice(0, 16);
+    expect(SCHEMA_VERSION).toBe(version);
+  });
+
+  it('applies the schema once, then a cold start costs one query', async () => {
+    const { sql } = await pgliteDb();
+    const seen: string[] = [];
+    const query = sql.query;
+    sql.query = async (text: string, params?: unknown[]) => { seen.push(text); return query(text, params); };
+
+    __setDbForTests(sql);
+    await ensureSchema(sql);
+    expect(seen.length).toBe(splitStatements(SCHEMA_SQL).length + 2);
+
+    // A new function instance on the same database.
+    __setDbForTests(sql);
+    seen.length = 0;
+    await ensureSchema(sql);
+    expect(seen).toEqual([expect.stringContaining('SELECT value FROM app_settings')]);
+    __setDbForTests(undefined as any);
+  });
+
+  it('sends the schema in one transaction when the driver supports it', async () => {
+    const { sql, queries } = fakeDb();
+    const batches: string[][] = [];
+    sql.transaction = async (fn: (txn: any) => any[]) => {
+      batches.push(fn({ query: (text: string) => text }));
+      return [];
+    };
+    __setDbForTests(sql);
+    await ensureSchema(sql);
+    expect(batches).toHaveLength(1);
+    expect(batches[0]).toHaveLength(splitStatements(SCHEMA_SQL).length);
+    expect(queries.map((q) => q.text.split(' ')[0])).toEqual(['SELECT', 'INSERT']);
+    __setDbForTests(undefined as any);
   });
 });
 
