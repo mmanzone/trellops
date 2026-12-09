@@ -21,7 +21,9 @@ import { isTrelloId } from './_lib/validate.js';
 import { resolveEntitlements, activeBoards, boardsWithBoardPlan } from './_lib/entitlements.js';
 import { looksLikeTrelloToken } from './_lib/trello.js';
 
-export const config = { maxDuration: 10 };
+// Normally well under a second. The headroom covers a cold start that wakes
+// the database or applies a new schema version.
+export const config = { maxDuration: 30 };
 
 const tokenFrom = (request: Request) => {
   const t = request.headers.get('x-trello-token');
@@ -35,8 +37,12 @@ async function handleGet(request: Request, session: Session): Promise<Response> 
   const sql = getDb();
   if (!sql) return json(200, { ...base, entitlements: null });
   try {
-    const entitlements = await resolveEntitlements(sql, session.memberId, { boardId, trelloToken: tokenFrom(request) });
-    const boards = (await activeBoards(sql, session.memberId)).map((b) => b.board_id);
+    await ensureSchema(sql);
+    const [entitlements, active] = await Promise.all([
+      resolveEntitlements(sql, session.memberId, { boardId, trelloToken: tokenFrom(request) }),
+      activeBoards(sql, session.memberId),
+    ]);
+    const boards = active.map((b) => b.board_id);
     const asked = (new URL(request.url).searchParams.get('boards') || '')
       .split(',')
       .filter((id) => isTrelloId(id))

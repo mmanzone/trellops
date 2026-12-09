@@ -8,6 +8,9 @@
 const DEFAULT_TRELLO_API_KEY = '558e200650487a28cf1cc0b33561cd82';
 const TRELLO_API_BASE = 'https://api.trello.com/1';
 
+/** Calls to Trello are abandoned after this, so a slow Trello cannot use up a route's time limit. */
+export const TRELLO_TIMEOUT_MS = 5_000;
+
 export interface TrelloMember {
   id: string;
   username: string;
@@ -31,7 +34,7 @@ export async function verifyTrelloToken(token: string, fetchImpl: typeof fetch =
   const url = `${TRELLO_API_BASE}/members/me?fields=id,username,fullName,email&key=${encodeURIComponent(key)}&token=${encodeURIComponent(token)}`;
   let res: Response;
   try {
-    res = await fetchImpl(url, { headers: { Accept: 'application/json' } });
+    res = await fetchImpl(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(TRELLO_TIMEOUT_MS) });
   } catch {
     throw new TrelloAuthError(502, 'Could not reach Trello to verify the sign-in.');
   }
